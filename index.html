@@ -326,7 +326,6 @@ body.light #lyrModal{background:rgba(0,0,0,0.45);}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.2/sql-wasm.js"></script>
 <script>
 const APP_KEY    = 'js14z2382chcui3';
-const APP_SECRET = '0dmnr5p5jloljcb';
 const REDIRECT   = 'https://marcobarbonese-code.github.io/marcos-music/';
 const DB_PATH    = '/MarcosMusic/Database.cdpd';
 const COVERS_DIR = '/MarcosMusic/Covers';
@@ -421,14 +420,14 @@ document.getElementById('loginBtn').addEventListener('click',function(){
 });
 
 function exchangeCode(code,verifier){
-  fetch('https://api.dropbox.com/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)+'&grant_type=authorization_code&client_id='+encodeURIComponent(APP_KEY)+'&client_secret='+encodeURIComponent(APP_SECRET)+'&redirect_uri='+encodeURIComponent(REDIRECT)+'&code_verifier='+encodeURIComponent(verifier)})
+  fetch('https://api.dropbox.com/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)+'&grant_type=authorization_code&client_id='+encodeURIComponent(APP_KEY)+'&redirect_uri='+encodeURIComponent(REDIRECT)+'&code_verifier='+encodeURIComponent(verifier)})
   .then(function(r){return r.json();}).then(function(d){if(!d.access_token){showLogin();alert('Errore login.');return;}saveTokens(d);onConnected();}).catch(function(){showLogin();alert('Errore di rete.');});
 }
 function saveTokens(d){accessToken=d.access_token;if(d.refresh_token)refreshToken=d.refresh_token;tokenExpiry=Date.now()+((d.expires_in||14400)*1000)-60000;localStorage.setItem('dbx_access',accessToken);localStorage.setItem('dbx_refresh',refreshToken);localStorage.setItem('dbx_expiry',String(tokenExpiry));}
 function ensureValidToken(){
   if(accessToken&&Date.now()<tokenExpiry)return Promise.resolve(true);
   if(!refreshToken)return Promise.resolve(false);
-  return fetch('https://api.dropbox.com/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(refreshToken)+'&client_id='+encodeURIComponent(APP_KEY)+'&client_secret='+encodeURIComponent(APP_SECRET)})
+  return fetch('https://api.dropbox.com/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(refreshToken)+'&client_id='+encodeURIComponent(APP_KEY)})
   .then(function(r){return r.json();}).then(function(d){if(!d.access_token)return false;saveTokens(d);return true;}).catch(function(){return false;});
 }
 
@@ -1196,6 +1195,57 @@ document.addEventListener('DOMContentLoaded',function(){
   document.getElementById('lyrModal').addEventListener('click',function(e){if(e.target===document.getElementById('lyrModal'))closeLyrics();});
   lyrPurge();
 });
+
+/* ── Tasto indietro: chiude la finestra aperta; dalla schermata principale servono due pressioni per uscire ── */
+(function(){
+  var order=['artistChooser','lyrModal','modal','artistsModal','rankModal','drawer'];
+  var pushed=0, ignore=0, lastBack=0, rootPushed=false;
+  function isOpen(id){var e=document.getElementById(id);return !!e&&(id==='artistChooser'||e.classList.contains('open'));}
+  function openCount(){return order.filter(isOpen).length;}
+  function closeTop(){
+    for(var i=0;i<order.length;i++){
+      var id=order[i];if(!isOpen(id))continue;
+      if(id==='artistChooser')document.getElementById(id).remove();
+      else if(id==='lyrModal')closeLyrics();
+      else if(id==='modal')closeModal();
+      else if(id==='artistsModal')closeArtistsList();
+      else if(id==='rankModal')closeRanking();
+      else document.getElementById(id).classList.remove('open');
+      return;
+    }
+  }
+  function sync(){
+    var n=openCount();
+    while(pushed<n){history.pushState({ov:1},'');pushed++;}
+    if(pushed>n){var d=pushed-n;pushed=n;ignore++;history.go(-d);}
+  }
+  function toast(msg){
+    var t=document.getElementById('backToast');
+    if(!t){
+      t=document.createElement('div');t.id='backToast';
+      t.style.cssText='position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:20px;padding:8px 16px;font-size:11px;z-index:700;opacity:0;transition:opacity .2s;pointer-events:none;font-family:"DM Mono",monospace;';
+      document.body.appendChild(t);
+    }
+    t.textContent=msg;t.style.opacity='1';
+    clearTimeout(t._h);t._h=setTimeout(function(){t.style.opacity='0';},2000);
+  }
+  window.addEventListener('popstate',function(){
+    if(ignore>0){ignore--;return;}
+    if(pushed>0){pushed--;closeTop();return;}
+    var now=Date.now();
+    if(now-lastBack<2000){history.back();return;}
+    lastBack=now;toast('Premi ancora indietro per uscire');history.pushState({root:1},'');
+  });
+  document.addEventListener('DOMContentLoaded',function(){
+    var mo=new MutationObserver(sync);
+    order.forEach(function(id){var e=document.getElementById(id);if(e)mo.observe(e,{attributes:true,attributeFilter:['class']});});
+    mo.observe(document.body,{childList:true});
+    /* la voce di cronologia di base va creata dopo il primo tocco, altrimenti Chrome la salta */
+    document.addEventListener('click',function(){
+      if(!rootPushed){rootPushed=true;history.pushState({root:1},'');}
+    },{capture:true,once:true});
+  });
+})();
 
 function openWikiApp() {
   var a = window._currentAlbumForWiki;
