@@ -203,13 +203,15 @@ body.light .record{background:conic-gradient(from 0deg,#2a2418 0deg,#3a3020 30de
 #lyrModal.open{display:flex;}
 body.light #lyrModal{background:rgba(0,0,0,0.45);}
 .lyr-sheet{background:var(--surface);border-radius:16px;width:100%;max-width:480px;max-height:calc(100vh - 24px);overflow-y:auto;border:1px solid var(--border);animation:slideUp 0.3s cubic-bezier(0.34,1.56,0.64,1);position:relative;}
-.lyr-header{padding:20px 52px 14px 20px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface);z-index:2;border-radius:16px 16px 0 0;}
+.lyr-header{padding:20px 128px 14px 20px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface);z-index:2;border-radius:16px 16px 0 0;}
 .lyr-title{font-family:'Playfair Display',serif;font-size:18px;color:var(--gold);margin-bottom:2px;}
 .lyr-sub{font-size:10px;color:var(--text-muted);letter-spacing:0.05em;}
 .lyr-close{position:absolute;top:14px;right:14px;width:28px;height:28px;border-radius:50%;border:none;background:var(--surface2);color:var(--text-muted);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all 0.2s;}
 .lyr-close:hover{background:var(--border);color:var(--text);}
 .lyr-note{padding:10px 20px 0;font-size:10px;color:var(--text-muted);}
 .lyr-note:empty{display:none;}
+.lyr-reload{position:absolute;top:16px;right:50px;height:28px;padding:0 10px;border-radius:14px;border:none;background:var(--surface2);color:var(--text-muted);font-size:10px;font-family:inherit;cursor:pointer;transition:all 0.2s;}
+.lyr-reload:hover{background:var(--border);color:var(--text);}
 .lyr-body{padding:6px 20px 28px;}
 .lyr-stanza{padding:12px 0;border-bottom:1px solid var(--border);}
 .lyr-orig{font-size:13px;line-height:1.6;white-space:pre-wrap;}
@@ -316,6 +318,7 @@ body.light #lyrModal{background:rgba(0,0,0,0.45);}
     <div class="lyr-header">
       <div class="lyr-title" id="lyrTitle"></div>
       <div class="lyr-sub" id="lyrSub"></div>
+      <button class="lyr-reload" id="lyrReload" title="Cerca un'altra versione del testo e ritraduci">↻ Ricarica</button>
       <button class="lyr-close" id="lyrClose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="width:12px;height:12px"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <div class="lyr-note" id="lyrNote"></div>
@@ -385,7 +388,7 @@ window.addEventListener('DOMContentLoaded', function(){
   document.getElementById('drawerClose').addEventListener('click',function(){document.getElementById('drawer').classList.remove('open');});
   document.getElementById('drawer').addEventListener('click',function(e){if(e.target===document.getElementById('drawer'))document.getElementById('drawer').classList.remove('open');});
   document.getElementById('drawerLogout').addEventListener('click',function(){
-    localStorage.clear();accessToken='';refreshToken='';tokenExpiry=0;allAlbums=[];covers={};
+    localStorage.clear();dbCacheClear();accessToken='';refreshToken='';tokenExpiry=0;allAlbums=[];covers={};
     document.getElementById('drawer').classList.remove('open');
     document.getElementById('dbxDot').className='dot';
     document.getElementById('albumGrid').innerHTML='';
@@ -406,7 +409,7 @@ window.addEventListener('DOMContentLoaded', function(){
   accessToken=localStorage.getItem('dbx_access')||'';
   refreshToken=localStorage.getItem('dbx_refresh')||'';
   tokenExpiry=parseInt(localStorage.getItem('dbx_expiry')||'0');
-  if(refreshToken){showLoading('Connessione...');ensureValidToken().then(function(ok){if(ok)onConnected();else showLogin();});return;}
+  if(refreshToken){showLoading('Connessione...');ensureValidToken().then(function(ok){if(ok)onConnected();else offlineOrLogin();});return;}
   showLogin();
 });
 
@@ -428,7 +431,7 @@ function ensureValidToken(){
   if(accessToken&&Date.now()<tokenExpiry)return Promise.resolve(true);
   if(!refreshToken)return Promise.resolve(false);
   return fetch('https://api.dropbox.com/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(refreshToken)+'&client_id='+encodeURIComponent(APP_KEY)})
-  .then(function(r){return r.json();}).then(function(d){if(!d.access_token)return false;saveTokens(d);return true;}).catch(function(){return false;});
+  .then(function(r){return r.json();}).then(function(d){if(!d.access_token)return false;saveTokens(d);return true;}).catch(function(){netFail=true;return false;});
 }
 
 function dbxPost(url,body){return ensureValidToken().then(function(){var h={'Authorization':'Bearer '+accessToken};if(body)h['Content-Type']='application/json';return fetch(url,{method:'POST',headers:h,body:body?JSON.stringify(body):undefined});});}
@@ -441,16 +444,71 @@ function onConnected(){
     document.getElementById('dbxDot').className='dot ok';
     document.getElementById('drawerUser').textContent=(u.name&&u.name.display_name)||'';
     whenSqlReady(function(){loadDatabase();});
-  }).catch(function(){showLogin();});
+  }).catch(function(){offlineOrLogin();});
+}
+
+/* ── Copia locale del database per l'uso offline ── */
+var dbMetaOk=false, netFail=false;
+function openDbCache(){
+  return new Promise(function(res,rej){
+    var req=indexedDB.open('MarcosDbCache',1);
+    req.onupgradeneeded=function(e){e.target.result.createObjectStore('db');};
+    req.onsuccess=function(e){res(e.target.result);};
+    req.onerror=function(){rej();};
+  });
+}
+function dbCacheGet(){
+  return openDbCache().then(function(db){
+    return new Promise(function(res){
+      var req=db.transaction('db').objectStore('db').get('main');
+      req.onsuccess=function(){res(req.result||null);};
+      req.onerror=function(){res(null);};
+    });
+  }).catch(function(){return null;});
+}
+function dbCachePut(rev,buf){
+  return openDbCache().then(function(db){
+    return new Promise(function(res){
+      var tx=db.transaction('db','readwrite');
+      tx.objectStore('db').put({rev:rev,buf:buf},'main');
+      tx.oncomplete=res;tx.onerror=res;
+    });
+  }).catch(function(){});
+}
+function dbCacheClear(){
+  return openDbCache().then(function(db){
+    return new Promise(function(res){
+      var tx=db.transaction('db','readwrite');
+      tx.objectStore('db').delete('main');
+      tx.oncomplete=res;tx.onerror=res;
+    });
+  }).catch(function(){});
+}
+function openFromBuffer(buf){loadData(new SQL.Database(new Uint8Array(buf)));}
+function offlineNote(){setTimeout(function(){if(window.appToast)window.appToast('Offline: uso i dati salvati sul telefono');},1200);}
+function offlineOrLogin(){
+  if(!navigator.onLine||netFail){
+    dbCacheGet().then(function(c){
+      if(c)whenSqlReady(function(){loadDatabase();});else showLogin();
+    });
+  }else showLogin();
 }
 
 function loadDatabase(){
   showLoading("Caricamento database...");
-  checkDbVersion().then(function(){
-    dbxDownload(DB_PATH)
+  dbMetaOk=false;
+  Promise.all([checkDbVersion(),dbCacheGet()]).then(function(res){
+    var cached=res[1];
+    var rev=localStorage.getItem('db_rev')||'';
+    if(!dbMetaOk&&cached){offlineNote();openFromBuffer(cached.buf);return;}
+    if(cached&&dbMetaOk&&cached.rev&&cached.rev===rev){openFromBuffer(cached.buf);return;}
+    return dbxDownload(DB_PATH)
     .then(function(r){if(!r.ok)throw new Error("File non trovato: "+DB_PATH);return r.arrayBuffer();})
-    .then(function(buf){loadData(new SQL.Database(new Uint8Array(buf)));})
-    .catch(function(e){showApp();alert("Errore: "+e.message);});
+    .then(function(buf){dbCachePut(rev,buf);openFromBuffer(buf);})
+    .catch(function(e){
+      if(cached){offlineNote();openFromBuffer(cached.buf);return;}
+      showApp();alert("Errore: "+e.message);
+    });
   });
 }
 
@@ -535,6 +593,7 @@ function checkDbVersion(){
   return dbxPost(API+'/files/get_metadata',{path:DB_PATH})
   .then(function(r){return r.json();})
   .then(function(meta){
+    dbMetaOk=true;
     var rev=meta.rev||'';
     var stored=localStorage.getItem('db_rev')||'';
     if(rev&&rev!==stored){
@@ -1006,7 +1065,7 @@ document.addEventListener('DOMContentLoaded',function(){
 
 /* ── Testi (LRCLIB) e traduzione in italiano (Google, riserva MyMemory) ── */
 var LYR_TTL=30*24*60*60*1000; /* i testi non aperti da 30 giorni vengono eliminati */
-var lyrDB=null, _lyrGen=0;
+var lyrDB=null, _lyrGen=0, _lyrCur=null, _lyrVer='';
 function openLyrDB(){
   if(lyrDB)return Promise.resolve(lyrDB);
   return new Promise(function(res,rej){
@@ -1046,7 +1105,19 @@ function lyrPurge(){
   }).catch(function(){});
 }
 
-async function fetchLyrics(artist,title,album){
+async function ovhLyrics(artist,title){
+  try{
+    var ctl=new AbortController(),tm=setTimeout(function(){ctl.abort();},8000);
+    var r=await fetch('https://api.lyrics.ovh/v1/'+encodeURIComponent(artist)+'/'+encodeURIComponent(title),{signal:ctl.signal});
+    clearTimeout(tm);
+    if(!r.ok)return null;
+    var d=await r.json();
+    var s=((d&&d.lyrics)||'').replace(/\r/g,'').replace(/^Paroles de la chanson[^\n]*\n+/i,'').trim();
+    return s||null;
+  }catch(e){return null;}
+}
+async function fetchLyrics(artist,title,album,n){
+  n=n||0;var cands=[],seen={};
   var failed=false;
   async function q(params){
     try{
@@ -1059,8 +1130,13 @@ async function fetchLyrics(artist,title,album){
     list=(list||[]).filter(function(x){return x&&x.plainLyrics&&x.plainLyrics.trim();});
     if(!list.length)return null;
     var al=(album||'').toLowerCase();
-    var m=al&&list.find(function(x){var xa=(x.albumName||'').toLowerCase();return xa&&(xa.indexOf(al)!==-1||al.indexOf(xa)!==-1);});
-    return (m||list[0]).plainLyrics;
+    function am(x){var xa=(x.albumName||'').toLowerCase();return !!(xa&&al&&(xa.indexOf(al)!==-1||al.indexOf(xa)!==-1));}
+    list=list.filter(am).concat(list.filter(function(x){return !am(x);}));
+    list.forEach(function(x){
+      var k=x.plainLyrics.toLowerCase().replace(/\s+/g,' ').slice(0,300);
+      if(!seen[k]){seen[k]=1;cands.push(x.plainLyrics.trim());}
+    });
+    return cands.length?1:null;
   }
   var res=pick(await q({artist_name:artist,track_name:title}));
   if(!res){
@@ -1068,8 +1144,13 @@ async function fetchLyrics(artist,title,album){
     if(clean&&clean!==title)res=pick(await q({artist_name:artist,track_name:clean}));
   }
   if(!res)res=pick(await q({q:artist+' '+title}));
-  if(!res&&failed)throw new Error('rete');
-  return res;
+  if(n>0||!cands.length){
+    var ov=await ovhLyrics(artist,title);
+    if(ov){var k2=ov.toLowerCase().replace(/\s+/g,' ').slice(0,300);if(!seen[k2]){seen[k2]=1;cands.push(ov);}}
+  }
+  if(!cands.length){if(failed)throw new Error('rete');return null;}
+  var idx=n%cands.length;
+  return {text:cands[idx],n:idx,total:cands.length};
 }
 
 function splitStanzas(text){
@@ -1129,7 +1210,7 @@ async function translateLyrics(stanzas){
 function setLyrNote(txt,spin){
   var n=document.getElementById('lyrNote');
   n.innerHTML=spin?'<span class="mini-spin"></span>':'';
-  n.appendChild(document.createTextNode(txt||''));
+  n.appendChild(document.createTextNode(txt?(_lyrVer+txt):''));
   if(!txt)n.innerHTML='';
 }
 function renderLyrics(stanzas,trans){
@@ -1149,28 +1230,31 @@ function renderLyrics(stanzas,trans){
 }
 function closeLyrics(){_lyrGen++;document.getElementById('lyrModal').classList.remove('open');}
 
-async function openLyrics(a,t){
+async function openLyrics(a,t,force){
   if(!t||!t.name)return;
   var gen=++_lyrGen;
+  _lyrCur={a:a,t:t};
   var full=t.artist||a.artist||'';
   var artist=splitArtistsSmart(full)[0]||full;
   var title=t.name;
   document.getElementById('lyrTitle').textContent=title;
   document.getElementById('lyrSub').textContent=(full?full+' \u00b7 ':'')+a.title;
   document.getElementById('lyrBody').innerHTML='';
-  setLyrNote('Cerco il testo...',true);
+  _lyrVer='';setLyrNote('Cerco il testo...',true);
   document.getElementById('lyrModal').classList.add('open');
   try{
     var key=(artist+'|'+title).toLowerCase();
-    var c=await lyrGet(key);
+    var c=await lyrGet(key), nextN=0;
+    if(c&&force){nextN=(c.pick||0)+1;c=null;}
     if(!c){
-      var lyrics=await fetchLyrics(artist,title,a.title);
+      var lyrics=await fetchLyrics(artist,title,a.title,nextN);
       if(gen!==_lyrGen)return;
       if(!lyrics){closeLyrics();alert('Testo non disponibile per "'+title+'".');return;}
-      c={lyrics:lyrics,trans:null,lang:'',engine:'',ts:Date.now()};
+      c={lyrics:lyrics.text,pick:lyrics.n,total:lyrics.total,trans:null,lang:'',engine:'',ts:Date.now()};
       await lyrPut(key,c);
     }
     if(gen!==_lyrGen)return;
+    _lyrVer=(c.total>1)?('Versione '+((c.pick||0)+1)+' di '+c.total+' \u00b7 '):'';
     var stanzas=splitStanzas(c.lyrics);
     renderLyrics(stanzas,c.trans);
     if(c.trans){setLyrNote('Traduzione in italiano ('+(c.engine||'Google')+')',false);return;}
@@ -1193,6 +1277,7 @@ async function openLyrics(a,t){
 document.addEventListener('DOMContentLoaded',function(){
   document.getElementById('lyrClose').addEventListener('click',closeLyrics);
   document.getElementById('lyrModal').addEventListener('click',function(e){if(e.target===document.getElementById('lyrModal'))closeLyrics();});
+  document.getElementById('lyrReload').addEventListener('click',function(){if(_lyrCur)openLyrics(_lyrCur.a,_lyrCur.t,true);});
   lyrPurge();
 });
 
@@ -1229,6 +1314,7 @@ document.addEventListener('DOMContentLoaded',function(){
     t.textContent=msg;t.style.opacity='1';
     clearTimeout(t._h);t._h=setTimeout(function(){t.style.opacity='0';},2000);
   }
+  window.appToast=toast;
   window.addEventListener('popstate',function(){
     if(ignore>0){ignore--;return;}
     if(pushed>0){pushed--;closeTop();return;}
