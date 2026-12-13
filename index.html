@@ -258,7 +258,7 @@ body.light #lyrModal{background:rgba(0,0,0,0.45);}
       <span><span class="stats-n" id="countLbl">0</span> album &nbsp;<span id="catLbl"></span></span>
       <button class="sort-btn" id="artistsBtn" style="margin-left:auto;margin-right:6px;" title="Elenco artisti">A&#x2013;Z</button>
       <button class="sort-btn" id="rankBtn" style="margin-right:6px;" title="Classifica artisti">🏆</button>
-      <button class="sort-btn" id="sortBtn">↑ ID</button>
+      <button class="sort-btn" id="sortBtn">🔀 Casuale</button>
     </div>
     <div id="coversProgress"></div>
     <div id="albumGrid"></div>
@@ -340,7 +340,7 @@ const COLL_MAP   = {7:'Straniera',8:'Classica',9:'Colonne Sonore',10:'Jazz',11:'
 var SQL=null, sqlJsReady=false, sqlJsCallbacks=[];
 var accessToken='', refreshToken='', tokenExpiry=0;
 var allAlbums=[], covers={}, currentFilter='all', currentSearch='';
-var sortAsc=true;
+var sortAsc=true, sortMode='random';
 var artistFilter=null;
 
 initSqlJs({locateFile:function(f){return 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.2/'+f;}})
@@ -381,7 +381,10 @@ window.addEventListener('DOMContentLoaded', function(){
   });
 
   document.getElementById('sortBtn').addEventListener('click',function(){
-    sortAsc=!sortAsc;this.textContent=sortAsc?'↑':'↓';renderGrid();
+    if(sortMode==='random'){sortMode='asc';sortAsc=true;}
+    else if(sortMode==='asc'){sortMode='desc';sortAsc=false;}
+    else{sortMode='random';}
+    this.textContent=sortMode==='random'?'🔀 Casuale':(sortAsc?'↑ ID':'↓ ID');renderGrid();
   });
 
   document.getElementById('dbxPill').addEventListener('click',function(){if(accessToken)document.getElementById('drawer').classList.add('open');});
@@ -694,7 +697,13 @@ function filtered(){
     var matchId=qIsNum?(a.identificativo===q):a.identificativo.indexOf(q)!==-1;
     return a.title.toLowerCase().indexOf(q)!==-1||a.artist.toLowerCase().indexOf(q)!==-1||matchId;
   });
-  list.sort(function(a,b){var ai=parseInt(a.identificativo)||0,bi=parseInt(b.identificativo)||0;return sortAsc?ai-bi:bi-ai;});
+  if(sortMode==='random'&&currentFilter==='all'&&!artistFilter&&!currentSearch){
+    /* ordine casuale diverso a ogni apertura dell'app, stabile finché resta aperta */
+    list.forEach(function(a){if(a._r===undefined)a._r=Math.random();});
+    list.sort(function(a,b){return a._r-b._r;});
+  }else{
+    list.sort(function(a,b){var ai=parseInt(a.identificativo)||0,bi=parseInt(b.identificativo)||0;return sortAsc?ai-bi:bi-ai;});
+  }
   return list;
 }
 
